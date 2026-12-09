@@ -27,6 +27,7 @@ const tunSetIFF = 0x400454ca
 const iffTUN = 0x0001
 const iffNoPI = 0x1000
 const maxFlows = 6
+const packetQueueDepth = 256
 
 type Settings struct {
 	Listen    string `json:"listen"`
@@ -165,7 +166,7 @@ func main() {
 	// Authenticated data from UDP is processed in a per-flow ordered worker.
 	upQ := make([]chan packet, c.Flows)
 	for i := 0; i < c.Flows; i++ {
-		upQ[i] = make(chan packet, 2048)
+		upQ[i] = make(chan packet, packetQueueDepth)
 		q := upQ[i]
 		go func() {
 			for {
