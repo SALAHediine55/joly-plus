@@ -16,6 +16,7 @@ import java.io.FileOutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.Inet4Address;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -165,7 +166,9 @@ public final class StunUdpEngine {
             s.bind(new InetSocketAddress(0));
             if (!vpn.protect(s)) throw new IllegalStateException("VpnService.protect failed");
             n.bindSocket(s);
-            InetAddress address = n.getByName(serverHost);
+            // The old working client used a literal IPv4 endpoint. On some
+            // cellular networks DNS prefers AAAA; this server endpoint is IPv4.
+            InetAddress address = resolveServerIPv4(n, serverHost);
             s.connect(address, serverPort);
             // Allow slower mobile-network UDP/NAT paths up to 15 seconds.
             s.setSoTimeout(1000);
@@ -322,6 +325,14 @@ public final class StunUdpEngine {
         return -1;
     }
 
+    private InetAddress resolveServerIPv4(Network n, String host) throws Exception {
+        InetAddress[] addresses = n.getAllByName(host);
+        for (InetAddress address : addresses) {
+            if (address instanceof Inet4Address) return address;
+        }
+        throw new IllegalStateException("Server has no IPv4 address on selected network");
+    }
+
     private Network waitForUnderlyingNetwork(long maxWaitMs) {
         long end = SystemClock.elapsedRealtime() + maxWaitMs;
         do {
@@ -343,8 +354,12 @@ public final class StunUdpEngine {
     private boolean usable(Network n) {
         if (n == null) return false;
         NetworkCapabilities c = connectivity.getNetworkCapabilities(n);
+        // Match the previously working Android network fix: mobile data may
+        // carry UDP even before Android marks the network INTERNET/VALIDATED.
         return c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                && (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                || c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
     }
 
     private static void sendStunBinding(DatagramSocket s) throws Exception {
