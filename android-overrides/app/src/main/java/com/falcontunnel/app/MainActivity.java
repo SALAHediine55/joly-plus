@@ -79,7 +79,6 @@ public final class MainActivity extends Activity {
                 if (!requestedConnect) return;
                 // The Facebook request finishes before VPN permission/start, so it
                 // uses the phone's ordinary network and never delays JSU2 itself.
-                VpnService.prepare(this);
                 Intent permission = VpnService.prepare(this);
                 if (permission == null) startVpn();
                 else startActivityForResult(permission, 90);
