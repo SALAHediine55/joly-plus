@@ -167,7 +167,8 @@ public final class StunUdpEngine {
             n.bindSocket(s);
             InetAddress address = n.getByName(serverHost);
             s.connect(address, serverPort);
-            s.setSoTimeout(1800);
+            // Allow slower mobile-network UDP/NAT paths up to 15 seconds.
+            s.setSoTimeout(1000);
 
             // The server treats STUN and JSU2 as two different packet types.
             sendStunBinding(s);
@@ -176,13 +177,22 @@ public final class StunUdpEngine {
             s.send(new DatagramPacket(hello, hello.length));
 
             byte[] buf = new byte[2048];
-            long deadline = SystemClock.elapsedRealtime() + 1800;
+            long deadline = SystemClock.elapsedRealtime() + 15000;
+            long nextHello = SystemClock.elapsedRealtime() + 2000;
             while (SystemClock.elapsedRealtime() < deadline && running.get()) {
                 DatagramPacket p = new DatagramPacket(buf, buf.length);
                 try {
                     s.receive(p);
                 } catch (java.net.SocketTimeoutException timeout) {
-                    break;
+                    // Keep waiting; resend HELLO periodically in case the first
+                    // control datagram was lost on a mobile UDP path.
+                    if (SystemClock.elapsedRealtime() >= nextHello) {
+                        hello = codec.seal(TYPE_HELLO,
+                                ("flow:" + idx).getBytes(StandardCharsets.UTF_8));
+                        s.send(new DatagramPacket(hello, hello.length));
+                        nextHello = SystemClock.elapsedRealtime() + 2000;
+                    }
+                    continue;
                 }
                 int len = p.getLength();
                 if (len >= 20 && isStunPacket(buf, len)) continue;
@@ -193,7 +203,7 @@ public final class StunUdpEngine {
                     return assignedIp == null ? clientIp : assignedIp;
                 }
             }
-            throw new IllegalStateException("No JSU2 PONG from server");
+            throw new IllegalStateException("No JSU2 PONG after 15 seconds");
         } catch (Throwable t) {
             s.close();
             if (t instanceof Exception) throw (Exception) t;
