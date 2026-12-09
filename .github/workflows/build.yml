@@ -14,6 +14,25 @@ jobs:
         run: |
           unzip -q JOLY_PLUS_android_github_build.zip -d src
           cp -R android-overrides/. src/
+      - name: Inject private server key into Android asset
+        env:
+          JOLY_SERVER_KEY: ${{ secrets.JOLY_SERVER_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, re, sys
+          key = os.environ.get("JOLY_SERVER_KEY", "")
+          if not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+              raise SystemExit("JOLY_SERVER_KEY is missing or invalid. Add it in repository Actions secrets.")
+          path = pathlib.Path("src/app/src/main/assets/stun_config.json")
+          if not path.is_file():
+              raise SystemExit("Android asset stun_config.json was not found.")
+          config = json.loads(path.read_text())
+          config.setdefault("server", {})["token"] = key
+          path.write_text(json.dumps(config, indent=2) + "\\n")
+          print("Private server key injected; value not printed.")
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
