@@ -1,12 +1,19 @@
 name: Build APK
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "android-overrides/**"
+      - ".github/workflows/build.yml"
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -q JOLY_PLUS_android_github_build.zip -d src
+      - name: Extract Android project and apply maintained source overrides
+        run: |
+          unzip -q JOLY_PLUS_android_github_build.zip -d src
+          cp -R android-overrides/. src/
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -15,7 +22,8 @@ jobs:
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
-      - run: |
+      - name: Build debug APK
+        run: |
           cd src
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
