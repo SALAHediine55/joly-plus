@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private TextView status, stats;
     private Button connect;
     private boolean requestedConnect;
-    private boolean facebookCheckStarted;
+    private volatile boolean preflightRunning;
     private String configJson;
 
     @Override protected void onCreate(Bundle state) {
@@ -63,15 +63,27 @@ public final class MainActivity extends Activity {
 
     private void toggle() {
         String s = StunUdpEngine.getState();
-        if ("connected".equalsIgnoreCase(s)
+        if (preflightRunning) {
+            // Let the user cancel the pre-check before the VPN service starts.
+            requestedConnect = false;
+            preflightRunning = false;
+        } else if ("connected".equalsIgnoreCase(s)
                 || "connecting".equalsIgnoreCase(s)
                 || "reconnecting".equalsIgnoreCase(s)) {
             stopVpn();
         } else if (configJson != null) {
             requestedConnect = true;
-            Intent permission = VpnService.prepare(this);
-            if (permission == null) startVpn();
-            else startActivityForResult(permission, 90);
+            preflightRunning = true;
+            runFacebookConnectivityCheck(() -> {
+                preflightRunning = false;
+                if (!requestedConnect) return;
+                // The Facebook request finishes before VPN permission/start, so it
+                // uses the phone's ordinary network and never delays JSU2 itself.
+                VpnService.prepare(this);
+                Intent permission = VpnService.prepare(this);
+                if (permission == null) startVpn();
+                else startActivityForResult(permission, 90);
+            });
         }
     }
 
@@ -92,7 +104,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 90 && resultCode == RESULT_OK) startVpn();
+        if (requestCode == 90 && resultCode == RESULT_OK && requestedConnect) startVpn();
         else if (requestCode == 90) requestedConnect = false;
     }
 
@@ -111,11 +123,9 @@ public final class MainActivity extends Activity {
                 error = j.optString("last_error", "");
             } catch (Exception ignored) { }
 
-            if (connected) {
-                if (!facebookCheckStarted) {
-                    facebookCheckStarted = true;
-                    runFacebookConnectivityCheck();
-                }
+            if (preflightRunning) {
+                status.setText("CHECKING INTERNET…");
+            } else if (connected) {
                 status.setText("CONNECTED • STUN-UDP 19302");
             } else if (reconnecting) {
                 status.setText("RECONNECTING…");
@@ -127,44 +137,47 @@ public final class MainActivity extends Activity {
             } else {
                 status.setText("READY");
                 requestedConnect = false;
-                facebookCheckStarted = false;
             }
 
-            connect.setText(connected || connecting || reconnecting ? "DISCONNECT" : "CONNECT");
+            connect.setText(preflightRunning ? "CANCEL"
+                    : connected || connecting || reconnecting ? "DISCONNECT" : "CONNECT");
             stats.setText("↑ " + human(up) + "     ↓ " + human(down));
             handler.postDelayed(this, 700);
         }
     };
 
-
-    // One background HTTPS request after the VPN first becomes connected.
-    // The 10-second limits prevent this diagnostic from delaying the UI.
-    private void runFacebookConnectivityCheck() {
+    // One short pre-connect HTTPS reachability check. It always proceeds to the
+    // VPN attempt even if Facebook is unavailable; it is diagnostic, not a gate.
+    private void runFacebookConnectivityCheck(Runnable onFinished) {
         Thread check = new Thread(() -> {
             HttpURLConnection connection = null;
             try {
                 connection = (HttpURLConnection) new URL("https://www.facebook.com/").openConnection();
                 connection.setRequestMethod("GET");
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(10000);
+                connection.setConnectTimeout(4000);
+                connection.setReadTimeout(4000);
                 connection.setInstanceFollowRedirects(true);
+                connection.setUseCaches(false);
                 connection.setRequestProperty("User-Agent", "JOLY-PLUS-Connectivity-Check");
                 connection.setRequestProperty("Range", "bytes=0-0");
                 int code = connection.getResponseCode();
-                android.util.Log.i("JOLY_CONNECTIVITY", "Facebook HTTPS check HTTP " + code);
+                android.util.Log.i("JOLY_CONNECTIVITY", "Pre-connect Facebook HTTPS HTTP " + code);
+                InputStream response = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                if (response != null) response.close();
             } catch (Exception e) {
-                android.util.Log.w("JOLY_CONNECTIVITY", "Facebook HTTPS check failed: "
+                android.util.Log.w("JOLY_CONNECTIVITY", "Pre-connect check failed: "
                         + e.getClass().getSimpleName());
             } finally {
                 if (connection != null) connection.disconnect();
+                handler.post(onFinished);
             }
-        }, "Joly-Facebook-Check");
+        }, "Joly-Preconnect-Check");
         check.setDaemon(true);
         check.start();
     }
 
     private static String shortError(String error) {
-        String value = error.replace('\n', ' ').trim();
+        String value = error.replace('\\n', ' ').trim();
         return value.length() > 72 ? value.substring(0, 72) : value;
     }
 
