@@ -176,7 +176,7 @@ public final class MainActivity extends Activity {
     }
 
     private static String shortError(String error) {
-        String value = error.replace('\\n', ' ').trim();
+        String value = error.replace('\n', ' ').trim();
         return value.length() > 72 ? value.substring(0, 72) : value;
     }
 
