@@ -1,0 +1,116 @@
+name: Import VPS Go Source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare restricted SSH connection
+        shell: bash
+        env:
+          VPS_HOST: \${{ secrets.VPS_HOST }}
+          VPS_USER: \${{ secrets.VPS_USER }}
+          VPS_PORT: \${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: \${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: \${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST"
+          test -n "$VPS_USER"
+          test -n "$VPS_PORT"
+          test -n "$VPS_SSH_KEY"
+          test -n "$VPS_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/joly_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/joly_deploy" "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/joly_deploy" >/dev/null
+
+      - name: Export the allowlisted source files
+        shell: bash
+        env:
+          VPS_HOST: \${{ secrets.VPS_HOST }}
+          VPS_USER: \${{ secrets.VPS_USER }}
+          VPS_PORT: \${{ secrets.VPS_PORT }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/joly-source.tar.gz"
+          trap 'rm -f "$archive" "$HOME/.ssh/joly_deploy"' EXIT
+          ssh -i "$HOME/.ssh/joly_deploy" \
+            -p "$VPS_PORT" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$VPS_USER@$VPS_HOST" export-source > "$archive"
+
+          expected="$RUNNER_TEMP/expected-files.txt"
+          actual="$RUNNER_TEMP/actual-files.txt"
+          cat > "$expected" <<'FILES'
+          client/main_windows.go
+          go.mod
+          protocol/flow.go
+          protocol/flow_test.go
+          protocol/protocol.go
+          protocol/protocol_test.go
+          protocol/stun.go
+          protocol/stun_test.go
+          server/main.go
+          FILES
+          tar -tzf "$archive" | LC_ALL=C sort > "$actual"
+          LC_ALL=C sort "$expected" -o "$expected"
+          diff -u "$expected" "$actual"
+
+          mkdir -p server-source
+          tar -xzf "$archive" -C server-source
+          test ! -e server-source/server.json
+          test ! -e server-source/protocol/stun.go.backup
+
+      - name: Check source for obvious embedded secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -RInE \
+            --include='*.go' --include='*.mod' \
+            '-----BEGIN [A-Z ]*PRIVATE KEY-----|[0-9a-fA-F]{64}|(password|api_key|access_token|secret)[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"']+["'"'"']' \
+            server-source; then
+            echo "Potential embedded secret detected; stopping before commit."
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Test and cross-build server
+        working-directory: server-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./...
+          GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/joly-orange-win-server" ./server
+          file "$RUNNER_TEMP/joly-orange-win-server"
+
+      - name: Commit imported source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server-source
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+          else
+            git commit -m "Import validated JOLY Go source from VPS"
+            git push
+          fi
