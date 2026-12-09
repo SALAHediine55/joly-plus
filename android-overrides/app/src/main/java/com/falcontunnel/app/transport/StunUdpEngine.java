@@ -103,7 +103,7 @@ public final class StunUdpEngine {
             String secret = srv.optString("token", srv.optString("key", ""));
             if (secret.isEmpty()) throw new IllegalArgumentException("Missing server token/key");
             mtu = clamp(tcfg == null ? 1380 : tcfg.optInt("mtu", 1380), 576, 1420);
-            flowCount = clamp(tcfg == null ? 6 : tcfg.optInt("udpFlows", 6), 1, MAX_FLOWS);
+            flowCount = clamp(tcfg == null ? 1 : tcfg.optInt("udpFlows", 1), 1, 1);
             keepaliveSeconds = clamp(tcfg == null ? 15 : tcfg.optInt("keepaliveSeconds", 15), 5, 30);
             socketBufferBytes = clamp(tcfg == null ? 256 * 1024
                     : tcfg.optInt("socketBufferBytes", 256 * 1024), 128 * 1024, 512 * 1024);
@@ -117,7 +117,7 @@ public final class StunUdpEngine {
             sockets = new DatagramSocket[flowCount];
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
             // Keep queues short to prevent bufferbloat and stale game/voice packets.
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
+            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(16);
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
