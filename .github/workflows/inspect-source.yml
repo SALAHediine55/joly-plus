@@ -12,23 +12,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Extract and print Android source safely
+      - name: Extract and inspect Android configuration safely
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p /tmp/joly-src
           unzip -q JOLY_PLUS_android_github_build.zip -d /tmp/joly-src
-          echo "===== FILE LIST ====="
-          find /tmp/joly-src -type f | sort
-          for f in \
-            /tmp/joly-src/app/src/main/java/com/falcontunnel/app/MainActivity.java \
-            /tmp/joly-src/app/src/main/java/com/falcontunnel/app/service/FalconVpnService.java \
-            /tmp/joly-src/app/src/main/java/com/falcontunnel/app/transport/StunUdpEngine.java \
-            /tmp/joly-src/app/src/main/java/com/falcontunnel/app/transport/StunPacket.java \
-            /tmp/joly-src/app/src/main/AndroidManifest.xml; do
-            if [ -f "$f" ]; then
-              echo
-              echo "===== SOURCE: $f ====="
-              sed -E 's/((secret|password|token|api[_-]?key)[^:=]*[:=][[:space:]]*)[^",; ]+/\\1[REDACTED]/Ig' "$f"
-            fi
-          done
+          echo "===== CONFIG FILE LOCATIONS ====="
+          find /tmp/joly-src -type f \( -iname '*config*.json' -o -iname '*stun*.json' \) -print
+          python3 - <<'PY'
+          import json, pathlib
+          for p in pathlib.Path('/tmp/joly-src').rglob('*.json'):
+              if 'config' not in p.name.lower() and 'stun' not in p.name.lower():
+                  continue
+              print('===== JSON:', p, '=====')
+              try:
+                  d=json.loads(p.read_text())
+                  def safe(x):
+                      if isinstance(x,dict):
+                          out={}
+                          for k,v in x.items():
+                              if k.lower() in ('key','token','secret','password','api_key'):
+                                  out[k]='[REDACTED] length='+str(len(v)) if isinstance(v,str) else '[REDACTED]'
+                              else: out[k]=safe(v)
+                          return out
+                      if isinstance(x,list): return [safe(v) for v in x]
+                      return x
+                  print(json.dumps(safe(d),indent=2))
+              except Exception as e: print('JSON parse error:',e)
+          PY
+          echo "===== SOURCE REFERENCES ====="
+          grep -RInE 'stun_config|server\.host|server\.token|server\.key' /tmp/joly-src/app/src/main 2>/dev/null || true
