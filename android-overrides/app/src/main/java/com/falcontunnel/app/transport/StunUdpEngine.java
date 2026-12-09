@@ -18,6 +18,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.Inet4Address;
 import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -64,6 +65,7 @@ public final class StunUdpEngine {
     private int keepaliveSeconds = 15;
     private Jsu2Codec codec;
     private DatagramSocket[] sockets;
+    private AtomicLong[] lastRxMs;
     private ArrayBlockingQueue<byte[]>[] txQueues;
     private ExecutorService workers;
     private ScheduledExecutorService timers;
@@ -115,9 +117,13 @@ public final class StunUdpEngine {
             if (underlyingNetwork == null) throw new IllegalStateException("No physical internet network");
 
             sockets = new DatagramSocket[flowCount];
+            lastRxMs = new AtomicLong[flowCount];
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
             // Keep queues short to prevent bufferbloat and stale game/voice packets.
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
+            for (int i = 0; i < flowCount; i++) {
+                txQueues[i] = new ArrayBlockingQueue<>(64);
+                lastRxMs[i] = new AtomicLong(0);
+            }
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
@@ -148,6 +154,9 @@ public final class StunUdpEngine {
             }
             timers.scheduleAtFixedRate(this::sendKeepalives, keepaliveSeconds,
                     keepaliveSeconds, TimeUnit.SECONDS);
+            // A successful UDP send does not prove the remote flow is alive.
+            // Require authenticated inbound traffic/PONGs and recover silent flows.
+            timers.scheduleAtFixedRate(this::checkFlowHealth, 5, 5, TimeUnit.SECONDS);
         } catch (Throwable t) {
             lastError = t.toString();
             stop();
@@ -203,7 +212,8 @@ public final class StunUdpEngine {
                 Jsu2Codec.Decoded d = codec.open(buf, len);
                 if (d != null && d.type == TYPE_PONG) {
                     sockets[idx] = s;
-                    s.setSoTimeout(0);
+                    lastRxMs[idx].set(SystemClock.elapsedRealtime());
+                    s.setSoTimeout(5000);
                     return assignedIp == null ? clientIp : assignedIp;
                 }
             }
@@ -241,9 +251,14 @@ public final class StunUdpEngine {
         try {
             while (running.get() && sockets[idx] == s && !s.isClosed()) {
                 DatagramPacket p = new DatagramPacket(buf, buf.length);
-                s.receive(p);
+                try {
+                    s.receive(p);
+                } catch (SocketTimeoutException timeout) {
+                    continue; // health scheduler decides whether this flow is truly stale
+                }
                 Jsu2Codec.Decoded d = codec.open(buf, p.getLength());
                 if (d == null) continue;
+                lastRxMs[idx].set(SystemClock.elapsedRealtime());
                 if (d.type == TYPE_PONG) continue;
                 if (d.type != TYPE_DATA || !validIPv4(d.plain) || d.plain.length > mtu) continue;
                 if (!clientIp.equals(ipv4(d.plain, 16))) continue;
@@ -294,6 +309,20 @@ public final class StunUdpEngine {
                 s.send(new DatagramPacket(hello, hello.length));
             } catch (Throwable t) {
                 onFlowFailure(i, s, t);
+            }
+        }
+    }
+
+    private void checkFlowHealth() {
+        if (!running.get() || sockets == null || lastRxMs == null) return;
+        long now = SystemClock.elapsedRealtime();
+        long deadAfterMs = Math.max(45000L, keepaliveSeconds * 3000L);
+        for (int i = 0; i < sockets.length; i++) {
+            DatagramSocket s = sockets[i];
+            if (s == null || s.isClosed()) continue;
+            long last = lastRxMs[i].get();
+            if (last > 0 && now - last > deadAfterMs) {
+                onFlowFailure(i, s, new SocketTimeoutException("no authenticated RX for " + (now - last) + "ms"));
             }
         }
     }
@@ -458,7 +487,7 @@ public final class StunUdpEngine {
         try { vpn.setUnderlyingNetworks(null); } catch (Throwable ignored) {}
         if (timers != null) timers.shutdownNow();
         if (workers != null) workers.shutdownNow();
-        sockets = null; tun = null; tunIn = null; tunOut = null;
+        sockets = null; lastRxMs = null; tun = null; tunIn = null; tunOut = null;
     }
 
     private static final class Jsu2Codec {
