@@ -399,10 +399,19 @@ public final class StunUdpEngine {
         int a = get32(p, 12), b = get32(p, 16);
         int proto = p[9] & 255;
         int x = a ^ b ^ proto;
-        if ((proto == 6 || proto == 17) && p.length >= ihl + 4) {
-            x ^= get16(p, ihl) ^ get16(p, ihl + 2);
-        } else if (proto == 1 && p.length > ihl) {
-            x ^= p[ihl] & 255;
+
+        // All fragments of one IPv4 datagram must use the same UDP flow.
+        // Non-initial fragments do not contain TCP/UDP ports, so hashing
+        // ports only on the first fragment splits one datagram across flows.
+        int fragmentField = get16(p, 6);
+        boolean fragmented = (fragmentField & 0x3fff) != 0; // MF or non-zero offset
+
+        if (!fragmented) {
+            if ((proto == 6 || proto == 17) && p.length >= ihl + 4) {
+                x ^= get16(p, ihl) ^ get16(p, ihl + 2);
+            } else if (proto == 1 && p.length > ihl) {
+                x ^= p[ihl] & 255;
+            }
         }
         x ^= x >>> 16;
         x *= 0x7feb352d;
