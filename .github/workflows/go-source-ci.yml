@@ -1,0 +1,46 @@
+name: JOLY Go Source CI
+
+on:
+  push:
+    paths:
+      - 'server-source/**'
+      - '.github/workflows/go-source-ci.yml'
+  pull_request:
+    paths:
+      - 'server-source/**'
+      - '.github/workflows/go-source-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Run tests
+        working-directory: server-source
+        run: go test ./...
+
+      - name: Build Linux ARM64 server
+        working-directory: server-source
+        run: |
+          set -euo pipefail
+          GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/joly-orange-win-server" ./server
+          file "$RUNNER_TEMP/joly-orange-win-server"
+
+      - name: Build Windows AMD64 client
+        working-directory: server-source
+        run: |
+          set -euo pipefail
+          GOOS=windows GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/joly-orange-win-client.exe" ./client
+          file "$RUNNER_TEMP/joly-orange-win-client.exe"
