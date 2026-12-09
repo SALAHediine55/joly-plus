@@ -1,0 +1,27 @@
+name: Inspect JOLY Android source
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "JOLY_PLUS_android_github_build.zip"
+      - ".github/workflows/inspect-source.yml"
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract and print Android source safely
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/joly-src
+          unzip -q JOLY_PLUS_android_github_build.zip -d /tmp/joly-src
+          echo "===== FILE LIST ====="
+          find /tmp/joly-src -type f | sort
+          for f in $(find /tmp/joly-src -type f \\( -name 'MainActivity.java' -o -name 'FalconVpnService.java' -o -name 'StunUdpEngine.java' -o -name 'StunPacket.java' -o -name 'AndroidManifest.xml' \\) | sort); do
+            echo
+            echo "===== SOURCE: $f ====="
+            sed -E 's/((secret|password|token|api[_-]?key)[^:=]*[:=][[:space:]]*)[^",; ]+/\\1[REDACTED]/Ig' "$f"
+          done
