@@ -19,6 +19,8 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
@@ -26,6 +28,7 @@ public final class MainActivity extends Activity {
     private TextView status, stats;
     private Button connect;
     private boolean requestedConnect;
+    private boolean facebookCheckStarted;
     private String configJson;
 
     @Override protected void onCreate(Bundle state) {
@@ -109,6 +112,10 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) { }
 
             if (connected) {
+                if (!facebookCheckStarted) {
+                    facebookCheckStarted = true;
+                    runFacebookConnectivityCheck();
+                }
                 status.setText("CONNECTED • STUN-UDP 19302");
             } else if (reconnecting) {
                 status.setText("RECONNECTING…");
@@ -120,6 +127,7 @@ public final class MainActivity extends Activity {
             } else {
                 status.setText("READY");
                 requestedConnect = false;
+                facebookCheckStarted = false;
             }
 
             connect.setText(connected || connecting || reconnecting ? "DISCONNECT" : "CONNECT");
@@ -127,6 +135,33 @@ public final class MainActivity extends Activity {
             handler.postDelayed(this, 700);
         }
     };
+
+
+    // One background HTTPS request after the VPN first becomes connected.
+    // The 10-second limits prevent this diagnostic from delaying the UI.
+    private void runFacebookConnectivityCheck() {
+        Thread check = new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL("https://www.facebook.com/").openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(10000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "JOLY-PLUS-Connectivity-Check");
+                connection.setRequestProperty("Range", "bytes=0-0");
+                int code = connection.getResponseCode();
+                android.util.Log.i("JOLY_CONNECTIVITY", "Facebook HTTPS check HTTP " + code);
+            } catch (Exception e) {
+                android.util.Log.w("JOLY_CONNECTIVITY", "Facebook HTTPS check failed: "
+                        + e.getClass().getSimpleName());
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }, "Joly-Facebook-Check");
+        check.setDaemon(true);
+        check.start();
+    }
 
     private static String shortError(String error) {
         String value = error.replace('\n', ' ').trim();
