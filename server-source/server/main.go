@@ -70,13 +70,14 @@ func command(parts ...string) error {
 }
 func flowNumber(p []byte) int {
 	s := string(p)
-	if strings.HasPrefix(s, "flow:") {
-		n, e := strconv.Atoi(strings.TrimPrefix(s, "flow:"))
-		if e == nil && n >= 0 && n < maxFlows {
-			return n
-		}
+	if !strings.HasPrefix(s, "flow:") {
+		return -1
 	}
-	return 0
+	n, e := strconv.Atoi(strings.TrimPrefix(s, "flow:"))
+	if e != nil || n < 0 || n >= maxFlows {
+		return -1
+	}
+	return n
 }
 func main() {
 	cfgPath := flag.String("config", "/etc/joly-orange-win/server.json", "configuration JSON")
@@ -277,7 +278,7 @@ func main() {
 				continue
 			}
 			slot = flowNumber(p)
-			if slot >= c.Flows {
+			if slot < 0 || slot >= c.Flows {
 				continue
 			}
 			mu.Lock()
