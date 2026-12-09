@@ -103,7 +103,7 @@ public final class StunUdpEngine {
             String secret = srv.optString("token", srv.optString("key", ""));
             if (secret.isEmpty()) throw new IllegalArgumentException("Missing server token/key");
             mtu = clamp(tcfg == null ? 1380 : tcfg.optInt("mtu", 1380), 576, 1420);
-            flowCount = clamp(tcfg == null ? 2 : tcfg.optInt("udpFlows", 2), 1, 2);
+            flowCount = clamp(tcfg == null ? 1 : tcfg.optInt("udpFlows", 1), 1, 1);
             keepaliveSeconds = clamp(tcfg == null ? 15 : tcfg.optInt("keepaliveSeconds", 15), 5, 30);
             socketBufferBytes = clamp(tcfg == null ? 256 * 1024
                     : tcfg.optInt("socketBufferBytes", 256 * 1024), 128 * 1024, 512 * 1024);
