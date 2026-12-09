@@ -105,8 +105,8 @@ public final class StunUdpEngine {
             mtu = clamp(tcfg == null ? 1380 : tcfg.optInt("mtu", 1380), 576, 1420);
             flowCount = clamp(tcfg == null ? 6 : tcfg.optInt("udpFlows", 6), 1, MAX_FLOWS);
             keepaliveSeconds = clamp(tcfg == null ? 15 : tcfg.optInt("keepaliveSeconds", 15), 5, 30);
-            socketBufferBytes = Math.max(256 * 1024,
-                    tcfg == null ? 1 << 20 : tcfg.optInt("socketBufferBytes", 1 << 20));
+            socketBufferBytes = clamp(tcfg == null ? 256 * 1024
+                    : tcfg.optInt("socketBufferBytes", 256 * 1024), 128 * 1024, 512 * 1024);
             clientIp = tcfg == null ? "10.236.53.2" : tcfg.optString("clientIp", "10.236.53.2");
             codec = new Jsu2Codec(secret);
 
@@ -116,7 +116,8 @@ public final class StunUdpEngine {
 
             sockets = new DatagramSocket[flowCount];
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(256);
+            // Keep queues short to prevent bufferbloat and stale game/voice packets.
+            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
@@ -271,7 +272,9 @@ public final class StunUdpEngine {
                     if (idx < 0) continue;
                 }
                 if (!txQueues[idx].offer(packet)) {
-                    // Drop only when the selected flow queue is saturated.
+                    // Prefer fresh traffic over stale backlog when a flow is congested.
+                    txQueues[idx].poll();
+                    txQueues[idx].offer(packet);
                 }
             }
         } catch (Throwable t) {
