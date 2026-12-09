@@ -193,7 +193,7 @@ func main() {
 	// Server responses: route each 5-tuple to a consistent outbound flow.
 	downQ := make([]chan packet, c.Flows)
 	for i := 0; i < c.Flows; i++ {
-		downQ[i] = make(chan packet, 2048)
+		downQ[i] = make(chan packet, packetQueueDepth)
 		q := downQ[i]
 		go func() {
 			for {
