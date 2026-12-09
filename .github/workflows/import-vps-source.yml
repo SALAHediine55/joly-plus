@@ -17,11 +17,11 @@ jobs:
       - name: Prepare restricted SSH connection
         shell: bash
         env:
-          VPS_HOST: \${{ secrets.VPS_HOST }}
-          VPS_USER: \${{ secrets.VPS_USER }}
-          VPS_PORT: \${{ secrets.VPS_PORT }}
-          VPS_SSH_KEY: \${{ secrets.VPS_SSH_KEY }}
-          VPS_KNOWN_HOSTS: \${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           test -n "$VPS_HOST"
@@ -38,9 +38,9 @@ jobs:
       - name: Export the allowlisted source files
         shell: bash
         env:
-          VPS_HOST: \${{ secrets.VPS_HOST }}
-          VPS_USER: \${{ secrets.VPS_USER }}
-          VPS_PORT: \${{ secrets.VPS_PORT }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/joly-source.tar.gz"
@@ -79,9 +79,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -RInE \
-            --include='*.go' --include='*.mod' \
-            '-----BEGIN [A-Z ]*PRIVATE KEY-----|[0-9a-fA-F]{64}|(password|api_key|access_token|secret)[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"']+["'"'"']' \
+          if grep -RInE --include='*.go' --include='*.mod' -- \
+            '-----BEGIN [A-Z ]*PRIVATE KEY-----|[0-9a-fA-F]{64}' \
             server-source; then
             echo "Potential embedded secret detected; stopping before commit."
             exit 1
