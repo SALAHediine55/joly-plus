@@ -51,6 +51,7 @@ public final class StunUdpEngine {
     private static final StageMetric tunWriteMetric = new StageMetric();
     private static final StageMetric packetCopyMetric = new StageMetric();
     private static final AtomicLong uplinkQueueDrops = new AtomicLong();
+    private static final AtomicLong flowFailureCount = new AtomicLong();
 
     private static final int MAX_FLOWS = 6;
     private static final int TYPE_HELLO = 1, TYPE_PONG = 2, TYPE_DATA = 3;
@@ -102,7 +103,8 @@ public final class StunUdpEngine {
                 + ",\"diag_packet_copy_avg_us\":" + packetCopyMetric.avgMicros()
                 + ",\"diag_packet_copy_max_us\":" + packetCopyMetric.maxMicros()
                 + ",\"diag_samples\":" + cipherFinalMetric.count.get()
-                + ",\"diag_uplink_queue_drops\":" + uplinkQueueDrops.get() + "}";
+                + ",\"diag_uplink_queue_drops\":" + uplinkQueueDrops.get()
+                + ",\"diag_flow_failures\":" + flowFailureCount.get() + "}";
     }
 
     @SuppressWarnings("unchecked")
@@ -119,6 +121,7 @@ public final class StunUdpEngine {
         tunWriteMetric.reset();
         packetCopyMetric.reset();
         uplinkQueueDrops.set(0);
+        flowFailureCount.set(0);
         try {
             JSONObject root = new JSONObject(configJson);
             JSONObject srv = root.getJSONObject("server");
@@ -143,7 +146,7 @@ public final class StunUdpEngine {
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
             // Moderate burst headroom for uplink while limiting bufferbloat.
             // Keep per-flow ordering and the existing flow mapping unchanged.
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(128);
+            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
@@ -333,6 +336,7 @@ public final class StunUdpEngine {
 
     private void onFlowFailure(int idx, DatagramSocket s, Throwable t) {
         if (!running.get() || sockets == null || sockets[idx] != s) return;
+        flowFailureCount.incrementAndGet();
         lastError = "flow " + idx + ": " + t.getClass().getSimpleName();
         sockets[idx] = null;
         try { s.close(); } catch (Throwable ignored) {}
