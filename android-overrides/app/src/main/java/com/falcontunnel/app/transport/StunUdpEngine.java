@@ -141,10 +141,9 @@ public final class StunUdpEngine {
 
             sockets = new DatagramSocket[flowCount];
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
-            // Keep queues short to prevent bufferbloat and stale game/voice packets.
-            // A larger bounded burst buffer reduces avoidable TCP packet drops without changing flow mapping.
-            // Match the proven Build 21 queue depth; avoid excessive buffering and latency.
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
+            // Moderate burst headroom for uplink while limiting bufferbloat.
+            // Keep per-flow ordering and the existing flow mapping unchanged.
+            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(128);
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
