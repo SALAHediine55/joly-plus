@@ -57,7 +57,7 @@ $button.Font = New-Object System.Drawing.Font("Segoe UI", 13, [System.Drawing.Fo
 $form.Controls.Add($button)
 
 $traffic = New-Object System.Windows.Forms.Label
-$traffic.Text = "↑ 0 MB       ↓ 0 MB"
+$traffic.Text = "UP: 0 MB       DOWN: 0 MB"
 $traffic.Font = New-Object System.Drawing.Font("Consolas", 11)
 $traffic.ForeColor = [System.Drawing.Color]::White
 $traffic.TextAlign = "MiddleCenter"
@@ -66,7 +66,7 @@ $traffic.Size = New-Object System.Drawing.Size(385, 28)
 $form.Controls.Add($traffic)
 
 $details = New-Object System.Windows.Forms.Label
-$details.Text = "Facebook HTTPS check  •  UDP 19302  •  MTU 1420  •  6 FLOWS"
+$details.Text = "Facebook HTTPS check | UDP 19302 | MTU 1420 | 6 FLOWS"
 $details.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $details.ForeColor = [System.Drawing.Color]::Silver
 $details.TextAlign = "MiddleCenter"
@@ -170,7 +170,7 @@ $timer.Add_Tick({
             Set-Status "CONNECTING..." ([System.Drawing.Color]::FromArgb(230,190,90))
         }
         $up = [regex]::Match($combined, "Traffic UP (\d+) MB / DOWN (\d+) MB")
-        if ($up.Success) { $traffic.Text = "↑ $($up.Groups[1].Value) MB       ↓ $($up.Groups[2].Value) MB" }
+        if ($up.Success) { $traffic.Text = ("UP: {0} MB       DOWN: {1} MB" -f $up.Groups[1].Value, $up.Groups[2].Value) }
     } elseif ($script:proc) {
         $script:proc = $null
         try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cleanup $serverIP | Out-Null } catch {}
