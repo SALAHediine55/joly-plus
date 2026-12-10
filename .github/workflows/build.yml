@@ -21,7 +21,7 @@ jobs:
           path = Path("src/app/src/main/java/com/falcontunnel/app/service/FalconVpnService.java")
           source = path.read_text()
           needle = "        for (String d : dns) b.addDnsServer(d);"
-          replacement = '        try { b.addDisallowedApplication("com.server.auditor.ssh.client"); } catch (Exception ignored) {}\\n' + needle
+          replacement = '        try { b.addDisallowedApplication("com.server.auditor.ssh.client"); } catch (Exception ignored) {}\n' + needle
           if source.count(needle) != 1:
               raise SystemExit("Expected VPN DNS setup point was not found exactly once; refusing to patch.")
           path.write_text(source.replace(needle, replacement, 1))
