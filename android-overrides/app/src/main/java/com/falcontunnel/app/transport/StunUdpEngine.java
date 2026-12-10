@@ -133,8 +133,8 @@ public final class StunUdpEngine {
             mtu = clamp(tcfg == null ? 1380 : tcfg.optInt("mtu", 1380), 576, 1420);
             flowCount = clamp(tcfg == null ? 6 : tcfg.optInt("udpFlows", 6), 1, MAX_FLOWS);
             keepaliveSeconds = clamp(tcfg == null ? 15 : tcfg.optInt("keepaliveSeconds", 15), 5, 30);
-            socketBufferBytes = clamp(tcfg == null ? 256 * 1024
-                    : tcfg.optInt("socketBufferBytes", 256 * 1024), 128 * 1024, 512 * 1024);
+            socketBufferBytes = clamp(tcfg == null ? 1024 * 1024
+                    : tcfg.optInt("socketBufferBytes", 1024 * 1024), 128 * 1024, 1024 * 1024);
             clientIp = tcfg == null ? "10.236.53.2" : tcfg.optString("clientIp", "10.236.53.2");
             codec = new Jsu2Codec(secret);
 
@@ -146,7 +146,7 @@ public final class StunUdpEngine {
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
             // Moderate burst headroom for uplink while limiting bufferbloat.
             // Keep per-flow ordering and the existing flow mapping unchanged.
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
+            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(128);
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
