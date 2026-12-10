@@ -116,7 +116,7 @@ public final class MainActivity extends Activity {
             String error = "";
             long up = 0, down = 0;
             long cipherSetup = 0, cipherFinal = 0, udpRecv = 0, tunWrite = 0;
-            long samples = 0, queueDrops = 0;
+            long samples = 0, queueDrops = 0, flowFailures = 0;
             try {
                 JSONObject j = new JSONObject(StunUdpEngine.getStats());
                 up = j.optLong("bytes_up");
@@ -128,12 +128,13 @@ public final class MainActivity extends Activity {
                 tunWrite = j.optLong("diag_tun_write_avg_us");
                 samples = j.optLong("diag_samples");
                 queueDrops = j.optLong("diag_uplink_queue_drops");
+                flowFailures = j.optLong("diag_flow_failures");
             } catch (Exception ignored) { }
 
             if (preflightRunning) {
                 status.setText("CHECKING INTERNET…");
             } else if (connected) {
-                status.setText("CONNECTED • STUN-UDP 19302");
+                status.setText("CONNECTED • STUN-UDP 19302" + (error.isEmpty() ? "" : " • FLOW WARNING: " + shortError(error)));
             } else if (reconnecting) {
                 status.setText("RECONNECTING…");
             } else if (connecting || (requestedConnect && error.isEmpty())) {
@@ -151,7 +152,9 @@ public final class MainActivity extends Activity {
             stats.setText("↑ " + human(up) + "     ↓ " + human(down)
                     + "\nDIAG avg µs • AES setup " + cipherSetup + " / AES final " + cipherFinal
                     + "\nUDP recv wait " + udpRecv + " / TUN write " + tunWrite
-                    + "\nSamples " + samples + " • Uplink queue drops " + queueDrops);
+                    + "\nSamples " + samples + " • Uplink queue drops " + queueDrops
+                    + " • Flow failures " + flowFailures
+                    + (error.isEmpty() ? "" : "\nLast flow error: " + shortError(error)));
             handler.postDelayed(this, 700);
         }
     };
