@@ -44,6 +44,13 @@ public final class StunUdpEngine {
     private static final AtomicLong bytesUp = new AtomicLong();
     private static final AtomicLong bytesDown = new AtomicLong();
     private static final AtomicLong connectedSince = new AtomicLong();
+    // Sample one packet in 64 to keep diagnostic overhead low.
+    private static final StageMetric cipherSetupMetric = new StageMetric();
+    private static final StageMetric cipherFinalMetric = new StageMetric();
+    private static final StageMetric udpReceiveMetric = new StageMetric();
+    private static final StageMetric tunWriteMetric = new StageMetric();
+    private static final StageMetric packetCopyMetric = new StageMetric();
+    private static final AtomicLong uplinkQueueDrops = new AtomicLong();
 
     private static final int MAX_FLOWS = 6;
     private static final int TYPE_HELLO = 1, TYPE_PONG = 2, TYPE_DATA = 3;
@@ -83,7 +90,19 @@ public final class StunUdpEngine {
         return "{\"bytes_up\":" + bytesUp.get()
                 + ",\"bytes_down\":" + bytesDown.get()
                 + ",\"connected_since\":" + connectedSince.get()
-                + ",\"last_error\":\"" + lastError.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+                + ",\"last_error\":\"" + lastError.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+                + ",\"diag_cipher_setup_avg_us\":" + cipherSetupMetric.avgMicros()
+                + ",\"diag_cipher_setup_max_us\":" + cipherSetupMetric.maxMicros()
+                + ",\"diag_cipher_final_avg_us\":" + cipherFinalMetric.avgMicros()
+                + ",\"diag_cipher_final_max_us\":" + cipherFinalMetric.maxMicros()
+                + ",\"diag_udp_recv_avg_us\":" + udpReceiveMetric.avgMicros()
+                + ",\"diag_udp_recv_max_us\":" + udpReceiveMetric.maxMicros()
+                + ",\"diag_tun_write_avg_us\":" + tunWriteMetric.avgMicros()
+                + ",\"diag_tun_write_max_us\":" + tunWriteMetric.maxMicros()
+                + ",\"diag_packet_copy_avg_us\":" + packetCopyMetric.avgMicros()
+                + ",\"diag_packet_copy_max_us\":" + packetCopyMetric.maxMicros()
+                + ",\"diag_samples\":" + cipherFinalMetric.count.get()
+                + ",\"diag_uplink_queue_drops\":" + uplinkQueueDrops.get() + "}";
     }
 
     @SuppressWarnings("unchecked")
@@ -94,6 +113,12 @@ public final class StunUdpEngine {
         bytesUp.set(0);
         bytesDown.set(0);
         connectedSince.set(0);
+        cipherSetupMetric.reset();
+        cipherFinalMetric.reset();
+        udpReceiveMetric.reset();
+        tunWriteMetric.reset();
+        packetCopyMetric.reset();
+        uplinkQueueDrops.set(0);
         try {
             JSONObject root = new JSONObject(configJson);
             JSONObject srv = root.getJSONObject("server");
@@ -241,15 +266,19 @@ public final class StunUdpEngine {
         try {
             while (running.get() && sockets[idx] == s && !s.isClosed()) {
                 DatagramPacket p = new DatagramPacket(buf, buf.length);
+                long recvStart = System.nanoTime();
                 s.receive(p);
+                udpReceiveMetric.record(System.nanoTime() - recvStart);
                 Jsu2Codec.Decoded d = codec.open(buf, p.getLength());
                 if (d == null) continue;
                 if (d.type == TYPE_PONG) continue;
                 if (d.type != TYPE_DATA || !validIPv4(d.plain) || d.plain.length > mtu) continue;
                 if (!clientIp.equals(ipv4(d.plain, 16))) continue;
+                long writeStart = System.nanoTime();
                 synchronized (tunWriteLock) {
                     if (tunOut != null) tunOut.write(d.plain);
                 }
+                tunWriteMetric.record(System.nanoTime() - writeStart);
                 bytesDown.addAndGet(d.plain.length);
             }
         } catch (Throwable t) {
@@ -263,7 +292,9 @@ public final class StunUdpEngine {
             while (running.get()) {
                 int n = tunIn.read(buf);
                 if (n <= 0) continue;
+                long copyStart = System.nanoTime();
                 byte[] packet = Arrays.copyOf(buf, n);
+                packetCopyMetric.record(System.nanoTime() - copyStart);
                 if (!validIPv4(packet)) continue;
                 int idx = flowSlot(packet, flowCount);
                 DatagramSocket s = sockets[idx];
@@ -275,6 +306,7 @@ public final class StunUdpEngine {
                     // Prefer fresh traffic over stale backlog when a flow is congested.
                     txQueues[idx].poll();
                     txQueues[idx].offer(packet);
+                    uplinkQueueDrops.incrementAndGet();
                 }
             }
         } catch (Throwable t) {
@@ -461,6 +493,35 @@ public final class StunUdpEngine {
         sockets = null; tun = null; tunIn = null; tunOut = null;
     }
 
+    private static final class StageMetric {
+        final AtomicLong seen = new AtomicLong();
+        final AtomicLong count = new AtomicLong();
+        final AtomicLong totalNanos = new AtomicLong();
+        final AtomicLong maxNanos = new AtomicLong();
+
+        void record(long nanos) {
+            if ((seen.incrementAndGet() & 63L) != 0L) return;
+            count.incrementAndGet();
+            totalNanos.addAndGet(nanos);
+            long old;
+            do {
+                old = maxNanos.get();
+                if (nanos <= old) break;
+            } while (!maxNanos.compareAndSet(old, nanos));
+        }
+
+        long avgMicros() {
+            long n = count.get();
+            return n == 0 ? 0 : (totalNanos.get() / n) / 1000L;
+        }
+
+        long maxMicros() { return maxNanos.get() / 1000L; }
+
+        void reset() {
+            seen.set(0); count.set(0); totalNanos.set(0); maxNanos.set(0);
+        }
+    }
+
     private static final class Jsu2Codec {
         private final javax.crypto.SecretKey key;
         Jsu2Codec(String secretHex) throws Exception {
@@ -482,11 +543,15 @@ public final class StunUdpEngine {
             byte[] nonce = new byte[12];
             RANDOM.nextBytes(nonce);
             System.arraycopy(nonce, 0, out, 5, 12);
+            long setupStart = System.nanoTime();
             javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
             c.init(javax.crypto.Cipher.ENCRYPT_MODE, key,
                     new javax.crypto.spec.GCMParameterSpec(128, nonce));
             c.updateAAD(out, 0, 5);
+            cipherSetupMetric.record(System.nanoTime() - setupStart);
+            long finalStart = System.nanoTime();
             byte[] encrypted = c.doFinal(plain);
+            cipherFinalMetric.record(System.nanoTime() - finalStart);
             System.arraycopy(encrypted, 0, out, HEADER_SIZE, encrypted.length);
             return Arrays.copyOf(out, HEADER_SIZE + encrypted.length);
         }
@@ -495,11 +560,15 @@ public final class StunUdpEngine {
                 if (len < HEADER_SIZE + 16 || len > HEADER_SIZE + 16 + MAX_PLAIN) return null;
                 for (int i = 0; i < 4; i++) if (raw[i] != MAGIC[i]) return null;
                 byte[] nonce = Arrays.copyOfRange(raw, 5, 17);
+                long setupStart = System.nanoTime();
                 javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
                 c.init(javax.crypto.Cipher.DECRYPT_MODE, key,
                         new javax.crypto.spec.GCMParameterSpec(128, nonce));
                 c.updateAAD(raw, 0, 5);
+                cipherSetupMetric.record(System.nanoTime() - setupStart);
+                long finalStart = System.nanoTime();
                 byte[] plain = c.doFinal(raw, HEADER_SIZE, len - HEADER_SIZE);
+                cipherFinalMetric.record(System.nanoTime() - finalStart);
                 return new Decoded(raw[4] & 255, plain);
             } catch (Throwable ignored) { return null; }
         }
