@@ -19,7 +19,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, re
           roots = [pathlib.Path("src/app/src/main/java"), pathlib.Path("src")]
-          patterns = re.compile(r"VpnService\\.Builder|new Builder\\(|addRoute\\(|addAllowedApplication\\(|addDisallowedApplication\\(|establish\\(")
+          patterns = re.compile(r"VpnService\.Builder|new Builder\(|addRoute\(|addAllowedApplication\(|addDisallowedApplication\(|establish\(")
           seen = set()
           for root in roots:
               if not root.exists():
@@ -34,7 +34,7 @@ jobs:
                       continue
                   hits = [i for i, line in enumerate(lines) if patterns.search(line)]
                   if hits:
-                      print(f"\\n===== {path} =====")
+                      print(f"\n===== {path} =====")
                       printed = set()
                       for i in hits:
                           for j in range(max(0, i-8), min(len(lines), i+12)):
@@ -58,7 +58,7 @@ jobs:
               raise SystemExit("Android asset stun_config.json was not found.")
           config = json.loads(path.read_text())
           config.setdefault("server", {})["token"] = key
-          path.write_text(json.dumps(config, indent=2) + "\\n")
+          path.write_text(json.dumps(config, indent=2) + "\n")
           print("Private server key injected; value not printed.")
           PY
       - uses: actions/setup-java@v4
