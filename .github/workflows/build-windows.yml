@@ -1,0 +1,100 @@
+name: Build JOLY PLUS Windows GUI
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "windows-client/**"
+      - "server-source/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Test protocol and build Windows tunnel engine
+        shell: pwsh
+        working-directory: server-source
+        run: |
+          $ErrorActionPreference = "Stop"
+          go test ./...
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\joly-package" | Out-Null
+          go build -trimpath -ldflags="-H=windowsgui" -o "$env:RUNNER_TEMP\joly-package\joly-orange-win-client.exe" ./client
+      - name: Download and verify official Wintun 0.14.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "$env:RUNNER_TEMP\wintun-0.14.1.zip"
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $zip
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+          if ($actual -ne $expected) { throw "Wintun archive SHA256 mismatch." }
+          $extract = "$env:RUNNER_TEMP\wintun"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $dll = Join-Path $extract "wintun\bin\amd64\wintun.dll"
+          if (-not (Test-Path $dll)) { throw "Official AMD64 wintun.dll was not found." }
+          Copy-Item $dll "$env:RUNNER_TEMP\joly-package\wintun.dll"
+      - name: Create private client config
+        shell: pwsh
+        env:
+          JOLY_SERVER_KEY: \${{ secrets.JOLY_SERVER_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:JOLY_SERVER_KEY -notmatch '^[0-9a-fA-F]{64}$') {
+            throw "JOLY_SERVER_KEY Actions secret is missing or invalid."
+          }
+          $cfg = [ordered]@{
+            server = "s.securecom.store:19302"
+            key = $env:JOLY_SERVER_KEY
+            mtu = 1420
+            flows = 6
+            client_ip = "10.236.53.2"
+            dns = @("1.1.1.1","8.8.8.8")
+          }
+          $cfg | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP\joly-package\config.json"
+          "Private key injected into package config; value not printed."
+      - name: Build JOLY PLUS GUI launcher
+        shell: pwsh
+        working-directory: windows-client/launcher
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -trimpath -ldflags="-H=windowsgui" -o "$env:RUNNER_TEMP\joly-package\JOLYPLUS.exe" .
+      - name: Assemble Windows package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "$env:RUNNER_TEMP\joly-package"
+          Copy-Item windows-client\JOLYPLUS-GUI.ps1 $out
+          Copy-Item windows-client\Setup-Routes.ps1 $out
+          Copy-Item windows-client\Cleanup-Routes.ps1 $out
+          Copy-Item windows-client\Refresh-Uplink.ps1 $out
+          @'
+          JOLY PLUS for Windows x64
+
+          1. Extract the complete ZIP into one folder.
+          2. Double-click JOLYPLUS.exe.
+          3. Accept the Windows Administrator prompt.
+          4. Press CONNECT. The Facebook HTTPS reachability check runs first.
+             It is diagnostic only; connection continues if Facebook is unavailable.
+          5. Press DISCONNECT to stop the tunnel and restore routing.
+
+          Included: JOLYPLUS.exe, tunnel engine, verified official Wintun DLL,
+          private connection config, and route-management scripts.
+          Keep all package files together. Do not run the tunnel engine directly.
+          '@ | Set-Content -Encoding UTF8 (Join-Path $out "README.txt")
+          Compress-Archive -Path "$out\*" -DestinationPath "$env:RUNNER_TEMP\JOLYPLUS-Windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JOLYPLUS-Windows-x64
+          path: \${{ runner.temp }}\JOLYPLUS-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
