@@ -12,6 +12,7 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $stdout = Join-Path $logDir "client-out.log"
 $stderr = Join-Path $logDir "client-error.log"
 $script:proc = $null
+$script:checkJob = $null
 $script:connected = $false
 $script:logOffsetOut = 0
 $script:logOffsetErr = 0
@@ -127,7 +128,7 @@ $button.Add_Click({
     Set-Status "CHECKING FACEBOOK..." ([System.Drawing.Color]::FromArgb(230,190,90))
     # Same pre-connect Facebook HTTPS reachability check as Android.
     # A failed check is diagnostic only; the VPN connection still proceeds.
-    [System.Threading.Tasks.Task]::Run([Action]{
+    $script:checkJob = Start-Job -ScriptBlock {
         try {
             $req = [System.Net.HttpWebRequest]::Create("https://www.facebook.com/")
             $req.Method = "GET"
@@ -140,17 +141,21 @@ $button.Add_Click({
             $resp.Close()
         } catch {
             # Facebook may be unavailable on the current network; proceed anyway.
-        } finally {
-            $form.BeginInvoke([Action]{
-                $button.Enabled = $true
-                Start-Joly
-            }) | Out-Null
         }
-    }) | Out-Null
+    }
 })
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 700
 $timer.Add_Tick({
+    if ($script:checkJob) {
+        if ($script:checkJob.State -in @("Completed","Failed","Stopped")) {
+            Receive-Job $script:checkJob -ErrorAction SilentlyContinue | Out-Null
+            Remove-Job $script:checkJob -Force -ErrorAction SilentlyContinue
+            $script:checkJob = $null
+            $button.Enabled = $true
+            Start-Joly
+        }
+    }
     if ($script:proc -and -not $script:proc.HasExited) {
         $combined = ""
         foreach ($path in @($stdout, $stderr)) {
