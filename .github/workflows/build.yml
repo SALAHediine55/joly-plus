@@ -14,6 +14,34 @@ jobs:
         run: |
           unzip -q JOLY_PLUS_android_github_build.zip -d src
           cp -R android-overrides/. src/
+      - name: Inspect VPN routing implementation (read-only)
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          roots = [pathlib.Path("src/app/src/main/java"), pathlib.Path("src")]
+          patterns = re.compile(r"VpnService\\.Builder|new Builder\\(|addRoute\\(|addAllowedApplication\\(|addDisallowedApplication\\(|establish\\(")
+          seen = set()
+          for root in roots:
+              if not root.exists():
+                  continue
+              for path in root.rglob("*"):
+                  if path.suffix not in (".java", ".kt") or path in seen:
+                      continue
+                  seen.add(path)
+                  try:
+                      lines = path.read_text(errors="replace").splitlines()
+                  except Exception:
+                      continue
+                  hits = [i for i, line in enumerate(lines) if patterns.search(line)]
+                  if hits:
+                      print(f"\\n===== {path} =====")
+                      printed = set()
+                      for i in hits:
+                          for j in range(max(0, i-8), min(len(lines), i+12)):
+                              if j not in printed:
+                                  print(f"{j+1}: {lines[j]}")
+                                  printed.add(j)
+          PY
       - name: Inject private server key into Android asset
         env:
           JOLY_SERVER_KEY: ${{ secrets.JOLY_SERVER_KEY }}
