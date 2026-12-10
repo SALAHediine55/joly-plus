@@ -23,20 +23,27 @@ $state = [ordered]@{
     ClientIP = $ClientIP
 }
 $state | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $stateDir "route-state.json")
-if (-not (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-    Where-Object { $_.IPAddress -eq $ClientIP })) {
-    New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress $ClientIP -PrefixLength 24 -AddressFamily IPv4 | Out-Null
-}
-Set-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric 5
-& netsh.exe interface ipv4 set subinterface "$($adapter.Name)" mtu=$MTU store=active | Out-Null
-Get-NetRoute -DestinationPrefix "$ServerIP/32" -ErrorAction SilentlyContinue |
-    Where-Object { $_.InterfaceIndex -eq $uplink.InterfaceIndex } |
-    Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
-New-NetRoute -DestinationPrefix "$ServerIP/32" -InterfaceIndex $uplink.InterfaceIndex -NextHop $gateway -RouteMetric 1 -PolicyStore ActiveStore | Out-Null
-foreach ($prefix in @("0.0.0.0/1","128.0.0.0/1")) {
-    Get-NetRoute -DestinationPrefix $prefix -ErrorAction SilentlyContinue |
-        Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex } |
+try {
+    if (-not (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -eq $ClientIP })) {
+        New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress $ClientIP -PrefixLength 24 -AddressFamily IPv4 | Out-Null
+    }
+    Set-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric 5
+    & netsh.exe interface ipv4 set subinterface "$($adapter.Name)" mtu=$MTU store=active | Out-Null
+    Get-NetRoute -DestinationPrefix "$ServerIP/32" -ErrorAction SilentlyContinue |
+        Where-Object { $_.InterfaceIndex -eq $uplink.InterfaceIndex } |
         Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
-    New-NetRoute -DestinationPrefix $prefix -InterfaceIndex $adapter.ifIndex -NextHop "0.0.0.0" -RouteMetric 5 -PolicyStore ActiveStore | Out-Null
+    New-NetRoute -DestinationPrefix "$ServerIP/32" -InterfaceIndex $uplink.InterfaceIndex -NextHop $gateway -RouteMetric 1 -PolicyStore ActiveStore | Out-Null
+    foreach ($prefix in @("0.0.0.0/1","128.0.0.0/1")) {
+        Get-NetRoute -DestinationPrefix $prefix -ErrorAction SilentlyContinue |
+            Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex } |
+            Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+        New-NetRoute -DestinationPrefix $prefix -InterfaceIndex $adapter.ifIndex -NextHop "0.0.0.0" -RouteMetric 5 -PolicyStore ActiveStore | Out-Null
+    }
+    Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @("1.1.1.1","8.8.8.8")
+    
+} catch {
+    $rollback = Join-Path $PSScriptRoot "Cleanup-Routes.ps1"
+    if (Test-Path $rollback) { & $rollback $ServerIP }
+    throw
 }
-Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @("1.1.1.1","8.8.8.8")
