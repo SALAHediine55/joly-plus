@@ -108,7 +108,7 @@ function Start-Joly {
     $script:logOffsetOut = 0
     $script:logOffsetErr = 0
     try {
-        $script:proc = Start-Process -FilePath $engine -ArgumentList @("-config", $config) -WorkingDirectory $base -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        $script:proc = Start-Process -FilePath $engine -ArgumentList ('-config "' + $config + '"') -WorkingDirectory $base -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         $script:connected = $false
         $button.Text = "DISCONNECT"
         Set-Status "CONNECTING..." ([System.Drawing.Color]::FromArgb(230,190,90))
@@ -153,13 +153,9 @@ $timer.Interval = 700
 $timer.Add_Tick({
     if ($script:proc -and -not $script:proc.HasExited) {
         $combined = ""
-        foreach ($entry in @(@($stdout, [ref]$script:logOffsetOut), @($stderr, [ref]$script:logOffsetErr))) {
-            $path = $entry[0]
+        foreach ($path in @($stdout, $stderr)) {
             if (Test-Path $path) {
-                try {
-                    $content = [System.IO.File]::ReadAllText($path)
-                    if ($content.Length -gt 0) { $combined += $content }
-                } catch {}
+                try { $combined += [System.IO.File]::ReadAllText($path) } catch {}
             }
         }
         if ($combined -match "Connected: authenticated pong received") {
