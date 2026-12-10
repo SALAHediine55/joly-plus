@@ -115,11 +115,19 @@ public final class MainActivity extends Activity {
             boolean connecting = "connecting".equalsIgnoreCase(s);
             String error = "";
             long up = 0, down = 0;
+            long cipherSetup = 0, cipherFinal = 0, udpRecv = 0, tunWrite = 0;
+            long samples = 0, queueDrops = 0;
             try {
                 JSONObject j = new JSONObject(StunUdpEngine.getStats());
                 up = j.optLong("bytes_up");
                 down = j.optLong("bytes_down");
                 error = j.optString("last_error", "");
+                cipherSetup = j.optLong("diag_cipher_setup_avg_us");
+                cipherFinal = j.optLong("diag_cipher_final_avg_us");
+                udpRecv = j.optLong("diag_udp_recv_avg_us");
+                tunWrite = j.optLong("diag_tun_write_avg_us");
+                samples = j.optLong("diag_samples");
+                queueDrops = j.optLong("diag_uplink_queue_drops");
             } catch (Exception ignored) { }
 
             if (preflightRunning) {
@@ -140,7 +148,10 @@ public final class MainActivity extends Activity {
 
             connect.setText(preflightRunning ? "CANCEL"
                     : connected || connecting || reconnecting ? "DISCONNECT" : "CONNECT");
-            stats.setText("↑ " + human(up) + "     ↓ " + human(down));
+            stats.setText("↑ " + human(up) + "     ↓ " + human(down)
+                    + "\nDIAG avg µs • AES setup " + cipherSetup + " / AES final " + cipherFinal
+                    + "\nUDP recv wait " + udpRecv + " / TUN write " + tunWrite
+                    + "\nSamples " + samples + " • Uplink queue drops " + queueDrops);
             handler.postDelayed(this, 700);
         }
     };
