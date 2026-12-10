@@ -524,6 +524,14 @@ public final class StunUdpEngine {
 
     private static final class Jsu2Codec {
         private final javax.crypto.SecretKey key;
+        // Cipher instances are not thread-safe: reuse one per worker thread.
+        // Each packet still performs a fresh init with a unique nonce.
+        private final ThreadLocal<javax.crypto.Cipher> cipherLocal = new ThreadLocal<javax.crypto.Cipher>() {
+            @Override protected javax.crypto.Cipher initialValue() {
+                try { return javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); }
+                catch (Exception e) { throw new IllegalStateException("AES/GCM unavailable", e); }
+            }
+        };
         Jsu2Codec(String secretHex) throws Exception {
             if (secretHex == null || !secretHex.matches("(?i)[0-9a-f]{64}"))
                 throw new IllegalArgumentException("Server key must be 64 hex characters");
@@ -544,7 +552,7 @@ public final class StunUdpEngine {
             RANDOM.nextBytes(nonce);
             System.arraycopy(nonce, 0, out, 5, 12);
             long setupStart = System.nanoTime();
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            javax.crypto.Cipher c = cipherLocal.get();
             c.init(javax.crypto.Cipher.ENCRYPT_MODE, key,
                     new javax.crypto.spec.GCMParameterSpec(128, nonce));
             c.updateAAD(out, 0, 5);
@@ -553,7 +561,7 @@ public final class StunUdpEngine {
             byte[] encrypted = c.doFinal(plain);
             cipherFinalMetric.record(System.nanoTime() - finalStart);
             System.arraycopy(encrypted, 0, out, HEADER_SIZE, encrypted.length);
-            return Arrays.copyOf(out, HEADER_SIZE + encrypted.length);
+            return out;
         }
         Decoded open(byte[] raw, int len) {
             try {
@@ -561,7 +569,7 @@ public final class StunUdpEngine {
                 for (int i = 0; i < 4; i++) if (raw[i] != MAGIC[i]) return null;
                 byte[] nonce = Arrays.copyOfRange(raw, 5, 17);
                 long setupStart = System.nanoTime();
-                javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                javax.crypto.Cipher c = cipherLocal.get();
                 c.init(javax.crypto.Cipher.DECRYPT_MODE, key,
                         new javax.crypto.spec.GCMParameterSpec(128, nonce));
                 c.updateAAD(raw, 0, 5);
