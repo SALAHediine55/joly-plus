@@ -1,0 +1,16 @@
+{
+  "server": {
+    "host": "51.170.141.24",
+    "port": 19302
+  },
+  "tunnel": {
+    "mtu": 1380,
+    "dns": [
+      "1.1.1.1",
+      "8.8.8.8"
+    ],
+    "keepaliveSeconds": 3,
+    "socketBufferBytes": 16777216,
+    "udpFlows": 4
+  }
+}
