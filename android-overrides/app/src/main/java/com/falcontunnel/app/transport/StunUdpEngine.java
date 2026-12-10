@@ -563,8 +563,9 @@ public final class StunUdpEngine {
             c.updateAAD(out, 0, 5);
             cipherSetupMetric.record(System.nanoTime() - setupStart);
             long finalStart = System.nanoTime();
-            c.doFinal(plain, 0, plain.length, out, HEADER_SIZE);
+            byte[] encrypted = c.doFinal(plain);
             cipherFinalMetric.record(System.nanoTime() - finalStart);
+            System.arraycopy(encrypted, 0, out, HEADER_SIZE, encrypted.length);
             return out;
         }
         Decoded open(byte[] raw, int len) {
