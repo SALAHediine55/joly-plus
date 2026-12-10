@@ -68,6 +68,16 @@ jobs:
           $env:GOOS = "windows"
           $env:GOARCH = "amd64"
           go build -trimpath -ldflags="-H=windowsgui" -o "$env:RUNNER_TEMP\joly-package\JOLYPLUS.exe" .
+      - name: Validate PowerShell scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-ChildItem windows-client -Filter *.ps1 -Recurse | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error }
+          }
       - name: Assemble Windows package
         shell: pwsh
         run: |
