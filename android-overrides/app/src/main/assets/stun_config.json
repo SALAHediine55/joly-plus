@@ -10,7 +10,7 @@
       "8.8.8.8"
     ],
     "keepaliveSeconds": 3,
-    "socketBufferBytes": 16777216,
-    "udpFlows": 4
+    "socketBufferBytes": 1048576,
+    "udpFlows": 6
   }
 }
