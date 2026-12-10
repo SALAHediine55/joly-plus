@@ -142,7 +142,8 @@ public final class StunUdpEngine {
             sockets = new DatagramSocket[flowCount];
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
             // Keep queues short to prevent bufferbloat and stale game/voice packets.
-            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(64);
+            // A larger bounded burst buffer reduces avoidable TCP packet drops without changing flow mapping.
+            for (int i = 0; i < flowCount; i++) txQueues[i] = new ArrayBlockingQueue<>(256);
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
 
@@ -558,9 +559,8 @@ public final class StunUdpEngine {
             c.updateAAD(out, 0, 5);
             cipherSetupMetric.record(System.nanoTime() - setupStart);
             long finalStart = System.nanoTime();
-            byte[] encrypted = c.doFinal(plain);
+            c.doFinal(plain, 0, plain.length, out, HEADER_SIZE);
             cipherFinalMetric.record(System.nanoTime() - finalStart);
-            System.arraycopy(encrypted, 0, out, HEADER_SIZE, encrypted.length);
             return out;
         }
         Decoded open(byte[] raw, int len) {
