@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -71,6 +72,7 @@ public final class StunUdpEngine {
     private FileInputStream tunIn;
     private FileOutputStream tunOut;
     private volatile String assignedIp;
+    private String clientId;
 
     public StunUdpEngine(VpnService vpn, TunFactory tunFactory) {
         this.vpn = vpn;
@@ -108,6 +110,13 @@ public final class StunUdpEngine {
             socketBufferBytes = clamp(tcfg == null ? 256 * 1024
                     : tcfg.optInt("socketBufferBytes", 256 * 1024), 128 * 1024, 512 * 1024);
             clientIp = tcfg == null ? "10.236.53.2" : tcfg.optString("clientIp", "10.236.53.2");
+            android.content.SharedPreferences prefs =
+                    vpn.getSharedPreferences("joly_transport", Context.MODE_PRIVATE);
+            clientId = prefs.getString("client_id", null);
+            if (clientId == null || !clientId.matches("[0-9a-f]{32}")) {
+                clientId = UUID.randomUUID().toString().replace("-", "");
+                prefs.edit().putString("client_id", clientId).apply();
+            }
             codec = new Jsu2Codec(secret);
 
             connectivity = (ConnectivityManager) vpn.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -177,7 +186,7 @@ public final class StunUdpEngine {
             // The server treats STUN and JSU2 as two different packet types.
             sendStunBinding(s);
             byte[] hello = codec.seal(TYPE_HELLO,
-                    ("flow:" + idx).getBytes(StandardCharsets.UTF_8));
+                    ("flow:" + idx + ":" + clientId).getBytes(StandardCharsets.UTF_8));
             s.send(new DatagramPacket(hello, hello.length));
 
             byte[] buf = new byte[2048];
@@ -202,9 +211,16 @@ public final class StunUdpEngine {
                 if (len >= 20 && isStunPacket(buf, len)) continue;
                 Jsu2Codec.Decoded d = codec.open(buf, len);
                 if (d != null && d.type == TYPE_PONG) {
+                    String receivedIp = new String(d.plain, StandardCharsets.UTF_8).trim();
+                    if (!receivedIp.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")) {
+                        throw new IllegalStateException("Server did not assign a client IP");
+                    }
+                    if (assignedIp != null && !assignedIp.equals(receivedIp)) {
+                        throw new IllegalStateException("Server changed client IP between flows");
+                    }
                     sockets[idx] = s;
                     s.setSoTimeout(0);
-                    return assignedIp == null ? clientIp : assignedIp;
+                    return receivedIp;
                 }
             }
             throw new IllegalStateException("No JSU2 PONG after 15 seconds");
@@ -246,7 +262,8 @@ public final class StunUdpEngine {
                 if (d == null) continue;
                 if (d.type == TYPE_PONG) continue;
                 if (d.type != TYPE_DATA || !validIPv4(d.plain) || d.plain.length > mtu) continue;
-                if (!clientIp.equals(ipv4(d.plain, 16))) continue;
+                String expectedIp = assignedIp == null ? clientIp : assignedIp;
+                if (!expectedIp.equals(ipv4(d.plain, 16))) continue;
                 synchronized (tunWriteLock) {
                     if (tunOut != null) tunOut.write(d.plain);
                 }
