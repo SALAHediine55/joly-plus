@@ -201,7 +201,7 @@ public final class StunUdpEngine {
                     // control datagram was lost on a mobile UDP path.
                     if (SystemClock.elapsedRealtime() >= nextHello) {
                         hello = codec.seal(TYPE_HELLO,
-                                ("flow:" + idx).getBytes(StandardCharsets.UTF_8));
+                                ("flow:" + idx + ":" + clientId).getBytes(StandardCharsets.UTF_8));
                         s.send(new DatagramPacket(hello, hello.length));
                         nextHello = SystemClock.elapsedRealtime() + 2000;
                     }
@@ -307,7 +307,7 @@ public final class StunUdpEngine {
             try {
                 sendStunBinding(s);
                 byte[] hello = codec.seal(TYPE_HELLO,
-                        ("flow:" + i).getBytes(StandardCharsets.UTF_8));
+                        ("flow:" + i + ":" + clientId).getBytes(StandardCharsets.UTF_8));
                 s.send(new DatagramPacket(hello, hello.length));
             } catch (Throwable t) {
                 onFlowFailure(i, s, t);
