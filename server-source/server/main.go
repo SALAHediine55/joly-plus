@@ -131,7 +131,7 @@ func main(){
    mu.RLock();s:=byIP[dst];var remote *net.UDPAddr
    if s!=nil{
     slot:=protocol.FlowSlot(p,c.Flows);remote=s.peers[slot]
-    if remote==nil||time.Since(s.seen[slot])>120*time.Second{remote=s.peers[0]}
+    if remote==nil||time.Since(s.seen[slot])>120*time.Second{remote=s.peers[0];if remote!=nil&&time.Since(s.seen[0])>120*time.Second{remote=nil}}
    }
    if remote!=nil{copyAddr:=*remote;remote=&copyAddr}
    mu.RUnlock()
@@ -149,8 +149,9 @@ func main(){
     for i,r:=range s.peers{if r!=nil{delete(remoteSlot,r.String());s.peers[i]=nil}}
     delete(byIP,s.ip.String());delete(sessions,id)
    }
+   sessionCount:=len(sessions)
    mu.Unlock()
-   log.Printf("sessions=%d trafficUp=%dMB trafficDown=%dMB drops=%d authRejects=%d",len(sessions),uplBytes.Load()/1048576,downBytes.Load()/1048576,drops.Load(),authFailures.Load())
+   log.Printf("sessions=%d trafficUp=%dMB trafficDown=%dMB drops=%d authRejects=%d",sessionCount,uplBytes.Load()/1048576,downBytes.Load()/1048576,drops.Load(),authFailures.Load())
   }}
  }()
 
