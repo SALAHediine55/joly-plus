@@ -188,7 +188,7 @@ public final class StunUdpEngine {
                     keepaliveSeconds, TimeUnit.SECONDS);
             // UDP send success is not proof that the remote path still works.
             // Monitor authenticated replies and rebuild silent UDP flows.
-            timers.scheduleAtFixedRate(this::checkFlowHealth, 5, 5, TimeUnit.SECONDS);
+            // No connectivity-verification watchdog; retain protocol keepalives only.
         } catch (Throwable t) {
             lastError = t.toString();
             stop();
