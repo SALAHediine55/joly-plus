@@ -74,6 +74,7 @@ public final class StunUdpEngine {
     private Jsu2Codec codec;
     private DatagramSocket[] sockets;
     private AtomicLong[] lastRxMs;
+    private AtomicLong[] lastPongMs;
     private ArrayBlockingQueue<byte[]>[] txQueues;
     private ExecutorService workers;
     private ScheduledExecutorService timers;
@@ -146,12 +147,14 @@ public final class StunUdpEngine {
 
             sockets = new DatagramSocket[flowCount];
             lastRxMs = new AtomicLong[flowCount];
+            lastPongMs = new AtomicLong[flowCount];
             txQueues = (ArrayBlockingQueue<byte[]>[]) new ArrayBlockingQueue<?>[flowCount];
             // Moderate burst headroom for uplink while limiting bufferbloat.
             // Keep per-flow ordering and the existing flow mapping unchanged.
             for (int i = 0; i < flowCount; i++) {
                 txQueues[i] = new ArrayBlockingQueue<>(128);
                 lastRxMs[i] = new AtomicLong(0);
+                lastPongMs[i] = new AtomicLong(0);
             }
             workers = Executors.newFixedThreadPool(2 + flowCount * 2);
             timers = Executors.newScheduledThreadPool(2);
@@ -240,7 +243,9 @@ public final class StunUdpEngine {
                 if (len >= 20 && isStunPacket(buf, len)) continue;
                 Jsu2Codec.Decoded d = codec.open(buf, len);
                 if (d != null && d.type == TYPE_PONG) {
-                    lastRxMs[idx].set(SystemClock.elapsedRealtime());
+                    long pongAt = SystemClock.elapsedRealtime();
+                    lastRxMs[idx].set(pongAt);
+                    lastPongMs[idx].set(pongAt);
                     sockets[idx] = s;
                     s.setSoTimeout(0);
                     return assignedIp == null ? clientIp : assignedIp;
@@ -285,8 +290,12 @@ public final class StunUdpEngine {
                 udpReceiveMetric.record(System.nanoTime() - recvStart);
                 Jsu2Codec.Decoded d = codec.open(buf, p.getLength());
                 if (d == null) continue;
-                lastRxMs[idx].set(SystemClock.elapsedRealtime());
-                if (d.type == TYPE_PONG) continue;
+                long rxAt = SystemClock.elapsedRealtime();
+                lastRxMs[idx].set(rxAt);
+                if (d.type == TYPE_PONG) {
+                    lastPongMs[idx].set(rxAt);
+                    continue;
+                }
                 if (d.type != TYPE_DATA || !validIPv4(d.plain) || d.plain.length > mtu) continue;
                 if (!clientIp.equals(ipv4(d.plain, 16))) continue;
                 long writeStart = System.nanoTime();
@@ -346,15 +355,17 @@ public final class StunUdpEngine {
     }
 
     private void checkFlowHealth() {
-        if (!running.get() || sockets == null || lastRxMs == null) return;
+        if (!running.get() || sockets == null || lastPongMs == null) return;
         long now = SystemClock.elapsedRealtime();
-        long deadAfterMs = Math.max(45000L, keepaliveSeconds * 3000L);
+        // Four missed keepalive replies trigger recovery; normal traffic alone
+        // must not hide a broken control path on a UDP flow.
+        long deadAfterMs = Math.max(15000L, keepaliveSeconds * 3000L);
         for (int i = 0; i < sockets.length; i++) {
             DatagramSocket s = sockets[i];
             if (s == null || s.isClosed()) continue;
-            long last = lastRxMs[i].get();
+            long last = lastPongMs[i].get();
             if (last > 0 && now - last > deadAfterMs) {
-                onFlowFailure(i, s, new SocketTimeoutException("no authenticated RX for " + (now - last) + "ms"));
+                onFlowFailure(i, s, new SocketTimeoutException("no keepalive PONG for " + (now - last) + "ms"));
             }
         }
     }
@@ -520,7 +531,7 @@ public final class StunUdpEngine {
         try { vpn.setUnderlyingNetworks(null); } catch (Throwable ignored) {}
         if (timers != null) timers.shutdownNow();
         if (workers != null) workers.shutdownNow();
-        sockets = null; lastRxMs = null; tun = null; tunIn = null; tunOut = null;
+        sockets = null; lastRxMs = null; lastPongMs = null; tun = null; tunIn = null; tunOut = null;
     }
 
     private static final class StageMetric {
