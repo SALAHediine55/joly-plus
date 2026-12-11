@@ -14,6 +14,31 @@ jobs:
         run: |
           unzip -q JOLY_PLUS_android_github_build.zip -d src
           cp -R android-overrides/. src/
+      - name: Apply official JOLY app identity and required connectivity permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("src/app/src/main/AndroidManifest.xml")
+          if not p.is_file():
+              raise SystemExit("AndroidManifest.xml not found; refusing to produce an unidentified build.")
+          s = p.read_text()
+          if "android.permission.INTERNET" not in s:
+              s = re.sub(r"(<application\\b)", '    <uses-permission android:name="android.permission.INTERNET" />\\n\\1', s, count=1)
+          m = re.search(r"<application\\b[^>]*>", s, re.S)
+          if not m:
+              raise SystemExit("Application manifest element not found.")
+          app = m.group(0)
+          if re.search(r"android:icon\\s*=", app):
+              app = re.sub(r'android:icon\\s*=\\s*"[^"]*"', 'android:icon="@drawable/joly_brand_mark"', app, count=1)
+          else:
+              app = app[:-1] + ' android:icon="@drawable/joly_brand_mark">'
+          if re.search(r"android:roundIcon\\s*=", app):
+              app = re.sub(r'android:roundIcon\\s*=\\s*"[^"]*"', 'android:roundIcon="@drawable/joly_brand_mark"', app, count=1)
+          s = s[:m.start()] + app + s[m.end():]
+          p.write_text(s)
+          print("JOLY shield launcher identity applied; INTERNET permission verified.")
+          PY
       - name: Exclude Termius from the VPN tunnel
         run: |
           python3 - <<'PY'
