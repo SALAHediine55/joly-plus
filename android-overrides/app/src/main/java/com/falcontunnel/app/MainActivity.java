@@ -19,8 +19,6 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
@@ -28,7 +26,6 @@ public final class MainActivity extends Activity {
     private TextView status, stats;
     private Button connect;
     private boolean requestedConnect;
-    private volatile boolean preflightRunning;
     private String configJson;
 
     @Override protected void onCreate(Bundle state) {
@@ -63,26 +60,15 @@ public final class MainActivity extends Activity {
 
     private void toggle() {
         String s = StunUdpEngine.getState();
-        if (preflightRunning) {
-            // Let the user cancel the pre-check before the VPN service starts.
-            requestedConnect = false;
-            preflightRunning = false;
-        } else if ("connected".equalsIgnoreCase(s)
+        if ("connected".equalsIgnoreCase(s)
                 || "connecting".equalsIgnoreCase(s)
                 || "reconnecting".equalsIgnoreCase(s)) {
             stopVpn();
         } else if (configJson != null) {
             requestedConnect = true;
-            preflightRunning = true;
-            runFacebookConnectivityCheck(() -> {
-                preflightRunning = false;
-                if (!requestedConnect) return;
-                // The Facebook request finishes before VPN permission/start, so it
-                // uses the phone's ordinary network and never delays JSU2 itself.
-                Intent permission = VpnService.prepare(this);
-                if (permission == null) startVpn();
-                else startActivityForResult(permission, 90);
-            });
+            Intent permission = VpnService.prepare(this);
+            if (permission == null) startVpn();
+            else startActivityForResult(permission, 90);
         }
     }
 
@@ -115,88 +101,37 @@ public final class MainActivity extends Activity {
             boolean connecting = "connecting".equalsIgnoreCase(s);
             String error = "";
             long up = 0, down = 0;
-            long cipherSetup = 0, cipherFinal = 0, udpRecv = 0, tunWrite = 0;
-            long samples = 0, queueDrops = 0, flowFailures = 0;
             try {
                 JSONObject j = new JSONObject(StunUdpEngine.getStats());
                 up = j.optLong("bytes_up");
                 down = j.optLong("bytes_down");
                 error = j.optString("last_error", "");
-                cipherSetup = j.optLong("diag_cipher_setup_avg_us");
-                cipherFinal = j.optLong("diag_cipher_final_avg_us");
-                udpRecv = j.optLong("diag_udp_recv_avg_us");
-                tunWrite = j.optLong("diag_tun_write_avg_us");
-                samples = j.optLong("diag_samples");
-                queueDrops = j.optLong("diag_uplink_queue_drops");
-                flowFailures = j.optLong("diag_flow_failures");
             } catch (Exception ignored) { }
 
-            if (preflightRunning) {
-                status.setText("CHECKING INTERNET…");
-            } else if (connected) {
-                status.setText("CONNECTED • STUN-UDP 19302" + (error.isEmpty() ? "" : " • FLOW WARNING: " + shortError(error)));
+            if (connected) {
+                status.setText("CONNECTED");
             } else if (reconnecting) {
-                status.setText("RECONNECTING…");
-            } else if (connecting || (requestedConnect && error.isEmpty())) {
-                status.setText("CONNECTING…");
+                status.setText("RECONNECTING");
+            } else if (connecting || requestedConnect && error.isEmpty()) {
+                status.setText("CONNECTING");
             } else if (!error.isEmpty()) {
-                status.setText("FAILED • " + shortError(error));
+                status.setText("CONNECTION ERROR");
                 requestedConnect = false;
             } else {
                 status.setText("READY");
                 requestedConnect = false;
             }
 
-            connect.setText(preflightRunning ? "CANCEL"
-                    : connected || connecting || reconnecting ? "DISCONNECT" : "CONNECT");
-            stats.setText("↑ " + human(up) + "     ↓ " + human(down)
-                    + "\nDIAG avg µs • AES setup " + cipherSetup + " / AES final " + cipherFinal
-                    + "\nUDP recv wait " + udpRecv + " / TUN write " + tunWrite
-                    + "\nSamples " + samples + " • Uplink queue drops " + queueDrops
-                    + " • Flow failures " + flowFailures
-                    + (error.isEmpty() ? "" : "\nLast flow error: " + shortError(error)));
+            connect.setText(connected || connecting || reconnecting ? "DISCONNECT" : "CONNECT");
+            stats.setText("↑  " + human(up) + "          ↓  " + human(down));
             handler.postDelayed(this, 700);
         }
     };
 
-    // One short pre-connect HTTPS reachability check. It always proceeds to the
-    // VPN attempt even if Facebook is unavailable; it is diagnostic, not a gate.
-    private void runFacebookConnectivityCheck(Runnable onFinished) {
-        Thread check = new Thread(() -> {
-            HttpURLConnection connection = null;
-            try {
-                connection = (HttpURLConnection) new URL("https://www.facebook.com/").openConnection();
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(4000);
-                connection.setReadTimeout(4000);
-                connection.setInstanceFollowRedirects(true);
-                connection.setUseCaches(false);
-                connection.setRequestProperty("User-Agent", "JOLY-PLUS-Connectivity-Check");
-                connection.setRequestProperty("Range", "bytes=0-0");
-                int code = connection.getResponseCode();
-                android.util.Log.i("JOLY_CONNECTIVITY", "Pre-connect Facebook HTTPS HTTP " + code);
-                InputStream response = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                if (response != null) response.close();
-            } catch (Exception e) {
-                android.util.Log.w("JOLY_CONNECTIVITY", "Pre-connect check failed: "
-                        + e.getClass().getSimpleName());
-            } finally {
-                if (connection != null) connection.disconnect();
-                handler.post(onFinished);
-            }
-        }, "Joly-Preconnect-Check");
-        check.setDaemon(true);
-        check.start();
-    }
-
-    private static String shortError(String error) {
-        String value = error.replace('\n', ' ').trim();
-        return value.length() > 72 ? value.substring(0, 72) : value;
-    }
-
     private static String human(long n) {
         if (n < 1024) return n + " B";
         if (n < 1048576) return String.format("%.1f KB", n / 1024d);
-        return String.format("%.1f MB", n / 1048576d);
+        if (n < 1073741824) return String.format("%.1f MB", n / 1048576d);
+        return String.format("%.2f GB", n / 1073741824d);
     }
 }
