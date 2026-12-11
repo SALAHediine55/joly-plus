@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+ android:layout_width="match_parent" android:layout_height="match_parent"
+ android:background="@drawable/bg_joly_screen" android:fillViewport="true" android:overScrollMode="never">
+ <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+  android:gravity="center_horizontal" android:orientation="vertical"
+  android:paddingStart="24dp" android:paddingTop="34dp" android:paddingEnd="24dp" android:paddingBottom="28dp">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+   <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-black"
+    android:letterSpacing="0.13" android:text="JOLY" android:textColor="@color/joly_white" android:textSize="30sp"/>
+   <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp"
+    android:fontFamily="sans-serif-medium" android:letterSpacing="0.08" android:text="PLUS" android:textColor="@color/joly_gold" android:textSize="13sp"/>
+   <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+   <View android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/bg_live_dot"/>
+  </LinearLayout>
+  <Space android:layout_width="match_parent" android:layout_height="58dp"/>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bg_joly_card"
+   android:gravity="center_horizontal" android:orientation="vertical" android:paddingStart="22dp" android:paddingTop="30dp"
+   android:paddingEnd="22dp" android:paddingBottom="28dp">
+   <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:letterSpacing="0.18"
+    android:text="CONNECTION" android:textColor="@color/joly_muted" android:textSize="11sp" android:fontFamily="sans-serif-medium"/>
+   <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="18dp"
+    android:background="@drawable/bg_status_pill" android:fontFamily="sans-serif-bold" android:letterSpacing="0.10"
+    android:minWidth="142dp" android:gravity="center" android:paddingStart="18dp" android:paddingTop="10dp"
+    android:paddingEnd="18dp" android:paddingBottom="10dp" android:text="READY" android:textColor="@color/joly_gold" android:textSize="12sp"/>
+   <Button android:id="@+id/connect" android:layout_width="match_parent" android:layout_height="62dp" android:layout_marginTop="34dp"
+    android:background="@drawable/bg_connect_button" android:fontFamily="sans-serif-black" android:letterSpacing="0.14"
+    android:minHeight="0dp" android:minWidth="0dp" android:stateListAnimator="@null" android:text="CONNECT"
+    android:textAllCaps="false" android:textColor="@color/joly_button_text" android:textSize="16sp"/>
+  </LinearLayout>
+  <Space android:layout_width="match_parent" android:layout_height="20dp"/>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bg_joly_card"
+   android:orientation="vertical" android:paddingStart="20dp" android:paddingTop="18dp" android:paddingEnd="20dp" android:paddingBottom="18dp">
+   <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:letterSpacing="0.16"
+    android:text="LIVE TRAFFIC" android:textColor="@color/joly_muted" android:textSize="10sp" android:fontFamily="sans-serif-medium"/>
+   <TextView android:id="@+id/stats" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="13dp"
+    android:fontFamily="sans-serif-medium" android:gravity="center" android:text="↑  0 B          ↓  0 B"
+    android:textColor="@color/joly_white" android:textSize="17sp"/>
+  </LinearLayout>
+  <Space android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="34dp"
+   android:letterSpacing="0.22" android:text="JOLY PLUS" android:textColor="#58606C" android:textSize="10sp" android:fontFamily="sans-serif-medium"/>
+ </LinearLayout>
+</ScrollView>
