@@ -60,11 +60,7 @@ public final class MainActivity extends Activity {
 
     private void toggle() {
         String s = StunUdpEngine.getState();
-        if (preflightRunning) {
-            // Let the user cancel the pre-check before the VPN service starts.
-            requestedConnect = false;
-            preflightRunning = false;
-        } else if ("connected".equalsIgnoreCase(s)
+        if ("connected".equalsIgnoreCase(s)
                 || "connecting".equalsIgnoreCase(s)
                 || "reconnecting".equalsIgnoreCase(s)) {
             stopVpn();
