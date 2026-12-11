@@ -1,4 +1,5 @@
 package com.falcontunnel.app;
+
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
@@ -15,6 +16,8 @@ import com.falcontunnel.app.transport.StunUdpEngine;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
@@ -22,7 +25,9 @@ public final class MainActivity extends Activity {
     private TextView status, stats;
     private Button connect;
     private boolean requestedConnect;
+    private volatile boolean preflightRunning;
     private String configJson;
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_main);
@@ -34,27 +39,38 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},7);
         handler.post(refresh);
     }
+
     private String readAsset(String name)throws Exception{
         try(InputStream in=getAssets().open(name); ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096]; int n; while((n=in.read(buf))!=-1)out.write(buf,0,n);
             return out.toString(StandardCharsets.UTF_8.name());
         }
     }
+
     private void toggle(){
         String s=StunUdpEngine.getState();
-        if("connected".equalsIgnoreCase(s)||"connecting".equalsIgnoreCase(s)||"reconnecting".equalsIgnoreCase(s)) stopVpn();
+        if(preflightRunning){ requestedConnect=false; preflightRunning=false; }
+        else if("connected".equalsIgnoreCase(s)||"connecting".equalsIgnoreCase(s)||"reconnecting".equalsIgnoreCase(s)) stopVpn();
         else if(configJson!=null){
-            requestedConnect=true; Intent permission=VpnService.prepare(this);
-            if(permission==null)startVpn(); else startActivityForResult(permission,90);
+            requestedConnect=true;
+            preflightRunning=true;
+            runFacebookConnectivityCheck(() -> {
+                preflightRunning=false;
+                if(!requestedConnect)return;
+                Intent permission=VpnService.prepare(this);
+                if(permission==null)startVpn(); else startActivityForResult(permission,90);
+            });
         }
     }
+
     private void startVpn(){
         Intent i=new Intent(this,FalconVpnService.class).setAction(FalconVpnService.ACTION_START)
             .putExtra(FalconVpnService.EXTRA_CONFIG_JSON,configJson);
         if(Build.VERSION.SDK_INT>=26)startForegroundService(i); else startService(i);
     }
     private void stopVpn(){
-        requestedConnect=false; Intent i=new Intent(this,FalconVpnService.class).setAction(FalconVpnService.ACTION_STOP);
+        requestedConnect=false;
+        Intent i=new Intent(this,FalconVpnService.class).setAction(FalconVpnService.ACTION_STOP);
         if(Build.VERSION.SDK_INT>=26)startForegroundService(i); else startService(i);
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -62,6 +78,36 @@ public final class MainActivity extends Activity {
         if(requestCode==90&&resultCode==RESULT_OK&&requestedConnect)startVpn();
         else if(requestCode==90)requestedConnect=false;
     }
+
+    // Facebook HTTPS reachability check runs on the normal phone network.
+    // It is diagnostic only: even a failed check never blocks VPN startup.
+    private void runFacebookConnectivityCheck(Runnable onFinished){
+        Thread check=new Thread(() -> {
+            HttpURLConnection connection=null;
+            try{
+                connection=(HttpURLConnection)new URL("https://www.facebook.com/").openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(4000);
+                connection.setReadTimeout(4000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setUseCaches(false);
+                connection.setRequestProperty("User-Agent","JOLY-PLUS-Connectivity-Check");
+                connection.setRequestProperty("Range","bytes=0-0");
+                int code=connection.getResponseCode();
+                android.util.Log.i("JOLY_CONNECTIVITY","Facebook HTTPS HTTP "+code);
+                InputStream response=code>=400?connection.getErrorStream():connection.getInputStream();
+                if(response!=null)response.close();
+            }catch(Exception e){
+                android.util.Log.w("JOLY_CONNECTIVITY","Facebook check failed: "+e.getClass().getSimpleName());
+            }finally{
+                if(connection!=null)connection.disconnect();
+                handler.post(onFinished);
+            }
+        },"Joly-Facebook-Check");
+        check.setDaemon(true);
+        check.start();
+    }
+
     private final Runnable refresh=new Runnable(){
         @Override public void run(){
             String s=StunUdpEngine.getState();
@@ -70,12 +116,13 @@ public final class MainActivity extends Activity {
             String error=""; long up=0,down=0;
             try{JSONObject j=new JSONObject(StunUdpEngine.getStats());up=j.optLong("bytes_up");down=j.optLong("bytes_down");error=j.optString("last_error","");}
             catch(Exception ignored){}
-            if(connected)status.setText("CONNECTED");
+            if(preflightRunning)status.setText("CHECKING");
+            else if(connected)status.setText("CONNECTED");
             else if(reconnecting)status.setText("RECONNECTING");
             else if(connecting||(requestedConnect&&error.isEmpty()))status.setText("CONNECTING");
             else if(!error.isEmpty()){status.setText("CONNECTION ERROR");requestedConnect=false;}
             else{status.setText("READY");requestedConnect=false;}
-            connect.setText(connected||connecting||reconnecting?"DISCONNECT":"CONNECT");
+            connect.setText(preflightRunning?"CANCEL":connected||connecting||reconnecting?"DISCONNECT":"CONNECT");
             stats.setText("↑  "+human(up)+"          ↓  "+human(down));
             handler.postDelayed(this,700);
         }
