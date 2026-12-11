@@ -18,25 +18,22 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
+          import xml.etree.ElementTree as ET
+          android = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
           p = Path("src/app/src/main/AndroidManifest.xml")
           if not p.is_file():
-              raise SystemExit("AndroidManifest.xml not found; refusing to produce an unidentified build.")
-          s = p.read_text()
-          if "android.permission.INTERNET" not in s:
-              s = re.sub(r"(<application\\b)", '    <uses-permission android:name="android.permission.INTERNET" />\\n\\1', s, count=1)
-          m = re.search(r"<application\\b[^>]*>", s, re.S)
-          if not m:
+              raise SystemExit("AndroidManifest.xml not found.")
+          tree = ET.parse(p)
+          root = tree.getroot()
+          if not any(x.get(android + "name") == "android.permission.INTERNET" for x in root.findall("uses-permission")):
+              ET.SubElement(root, "uses-permission", {android + "name": "android.permission.INTERNET"})
+          app = root.find("application")
+          if app is None:
               raise SystemExit("Application manifest element not found.")
-          app = m.group(0)
-          if re.search(r"android:icon\\s*=", app):
-              app = re.sub(r'android:icon\\s*=\\s*"[^"]*"', 'android:icon="@drawable/joly_brand_mark"', app, count=1)
-          else:
-              app = app[:-1] + ' android:icon="@drawable/joly_brand_mark">'
-          if re.search(r"android:roundIcon\\s*=", app):
-              app = re.sub(r'android:roundIcon\\s*=\\s*"[^"]*"', 'android:roundIcon="@drawable/joly_brand_mark"', app, count=1)
-          s = s[:m.start()] + app + s[m.end():]
-          p.write_text(s)
+          app.set(android + "icon", "@drawable/joly_brand_mark")
+          app.set(android + "roundIcon", "@drawable/joly_brand_mark")
+          tree.write(p, encoding="utf-8", xml_declaration=True)
           print("JOLY shield launcher identity applied; INTERNET permission verified.")
           PY
       - name: Exclude Termius from the VPN tunnel
