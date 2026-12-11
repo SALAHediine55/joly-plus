@@ -44,3 +44,10 @@ jobs:
           set -euo pipefail
           GOOS=windows GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/joly-orange-win-client.exe" ./client
           file "$RUNNER_TEMP/joly-orange-win-client.exe"
+
+      - name: Upload multi-user server binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: JOLY-multiuser-server-linux-arm64
+          path: ${{ runner.temp }}/joly-orange-win-server
+          if-no-files-found: error
